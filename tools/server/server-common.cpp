@@ -830,7 +830,7 @@ json oaicompat_completion_params_parse(const json & body) {
 // media_path always end with '/', see arg.cpp
 static void handle_media(
         std::vector<raw_buffer> & out_files,
-        json & media_obj,
+        const json & media_obj, // <--- เติม const เข้าไปสัส!
         const std::string & media_path) {
     std::string url = json_value(media_obj, "url", std::string());
     if (string_starts_with(url, "http")) {
