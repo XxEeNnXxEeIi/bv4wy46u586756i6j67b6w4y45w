@@ -934,6 +934,8 @@ json oaicompat_chat_params_parse(
         }
     }
 
+    common_chat_templates_inputs inputs;
+
     // get input files
     if (!body.contains("messages")) {
         throw std::invalid_argument("'messages' is required");
@@ -942,71 +944,33 @@ json oaicompat_chat_params_parse(
     if (!messages.is_array()) {
         throw std::invalid_argument("Expected 'messages' to be an array");
     }
-    for (auto & msg : messages) {
-        std::string role = json_value(msg, "role", std::string());
-        if (role != "assistant" && !msg.contains("content")) {
-            throw std::invalid_argument("All non-assistant messages must contain 'content'");
-        }
-        if (role == "assistant") {
-            if (!msg.contains("content") && !msg.contains("tool_calls")) {
-                throw std::invalid_argument("Assistant message must contain either 'content' or 'tool_calls'!");
-            }
-            if (!msg.contains("content")) {
-                continue; // avoid errors with no content
-            }
-        }
-        json & content = msg.at("content");
-        if (content.is_string() || content.is_null()) {
-            continue;
-        }
 
-        if (!content.is_array()) {
-            throw std::invalid_argument("Expected 'content' to be a string or an array");
-        }
+    inputs.messages              = common_chat_msgs_parse_oaicompat(messages);
 
-        for (auto & p : content) {
-            std::string type      = json_value(p, "type", std::string());
-            if (type == "image_url") {
+    // extract media from messages and replace with markers
+    for (auto & msg : inputs.messages) {
+        for (auto & part : msg.content_parts) {
+            if (part.type == "image_url") {
                 if (!opt.allow_image) {
                     throw std::runtime_error("image input is not supported - hint: if this is unexpected, you may need to provide the mmproj");
                 }
-
-                json image_url = json_value(p, "image_url", json::object());
-                handle_media(out_files, image_url, opt.media_path);
-
-                p["type"] = "media_marker";
-                p["text"] = mtmd_default_marker();
-                p.erase("image_url");
-
-            } else if (type == "input_audio") {
+                handle_media(out_files, {{"url", part.image_url}}, opt.media_path);
+                part.type = "media_marker";
+                part.text = mtmd_default_marker();
+                part.image_url = "";
+            } else if (part.type == "input_audio") {
                 if (!opt.allow_audio) {
                     throw std::runtime_error("audio input is not supported - hint: if this is unexpected, you may need to provide the mmproj");
                 }
-
-                json input_audio   = json_value(p, "input_audio", json::object());
-                std::string data   = json_value(input_audio, "data", std::string());
-                std::string format = json_value(input_audio, "format", std::string());
-                // while we also support flac, we don't allow it here so we matches the OAI spec
-                if (format != "wav" && format != "mp3") {
-                    throw std::invalid_argument("input_audio.format must be either 'wav' or 'mp3'");
-                }
-                auto decoded_data = base64_decode(data); // expected to be base64 encoded
+                auto decoded_data = base64_decode(part.input_audio.data);
                 out_files.push_back(decoded_data);
-
-                // TODO: add audio_url support by reusing handle_media()
-
-                p["type"] = "media_marker";
-                p["text"] = mtmd_default_marker();
-                p.erase("input_audio");
-
-            } else if (type != "text") {
-                throw std::invalid_argument("unsupported content[].type");
+                part.type = "media_marker";
+                part.text = mtmd_default_marker();
+                part.input_audio = {"", ""};
             }
         }
     }
 
-    common_chat_templates_inputs inputs;
-    inputs.messages              = common_chat_msgs_parse_oaicompat(messages);
     inputs.tools                 = common_chat_tools_parse_oaicompat(tools);
     inputs.tool_choice           = common_chat_tool_choice_parse_oaicompat(tool_choice);
     inputs.json_schema           = json_schema.is_null() ? "" : json_schema.dump();

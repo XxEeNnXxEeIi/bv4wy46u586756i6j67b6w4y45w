@@ -103,10 +103,22 @@ json common_chat_msg::to_json_oaicompat(bool concat_typed_text) const {
         } else {
             auto & parts = jmsg["content"] = json::array();
             for (const auto & part : content_parts) {
-                parts.push_back({
+                json jpart {
                     {"type", part.type},
-                    {"text", part.text},
-                });
+                };
+                if (part.type == "text") {
+                    jpart["text"] = part.text;
+                } else if (part.type == "image_url") {
+                    jpart["image_url"] = {{"url", part.image_url}};
+                } else if (part.type == "input_audio") {
+                    jpart["input_audio"] = {
+                        {"data",   part.input_audio.data},
+                        {"format", part.input_audio.format},
+                    };
+                } else if (part.type == "media_marker") {
+                    jpart["text"] = part.text;
+                }
+                parts.push_back(jpart);
             }
         }
     } else {
@@ -283,12 +295,18 @@ std::vector<common_chat_msg> common_chat_msgs_parse_oaicompat(const json & messa
                             throw std::invalid_argument("Missing content part type: " + part.dump());
                         }
                         const auto & type = part.at("type");
-                        if (type != "text" && type != "media_marker") {
-                            throw std::invalid_argument("Unsupported content part type: " + type.dump());
-                        }
                         common_chat_msg_content_part msg_part;
                         msg_part.type = type;
-                        msg_part.text = part.at("text");
+                        if (type == "text" || type == "media_marker") {
+                            msg_part.text = part.at("text");
+                        } else if (type == "image_url") {
+                            msg_part.image_url = part.at("image_url").at("url");
+                        } else if (type == "input_audio") {
+                            msg_part.input_audio.data   = part.at("input_audio").at("data");
+                            msg_part.input_audio.format = part.at("input_audio").at("format");
+                        } else {
+                            throw std::invalid_argument("Unsupported content part type: " + type.dump());
+                        }
                         msg.content_parts.push_back(msg_part);
                     }
                 } else if (!content.is_null()) {
